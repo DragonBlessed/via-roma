@@ -20,9 +20,19 @@ import "./App.css";
 import * as maplibregl from "maplibre-gl";
 
 import type {
+  ExpressionSpecification,
+  FilterSpecification,
   LineLayerSpecification,
 } from "maplibre-gl";
 
+import {
+  HISTORICAL_PERIODS,
+} from "./data/historicalPeriods";
+
+import {
+  matchingHistoricalPeriods,
+  parseConstructionPeriod,
+} from "./utils/historicalPeriodMatching";
 
 setWorkerUrl(workerUrl);
 
@@ -41,6 +51,12 @@ const NETWORK_SOURCE_ID =
 
 const NETWORK_LAYER_ID =
   "via-roma-network-lines";
+
+const HISTORICAL_PERIOD_LAYER_ID =
+  "historical-period-highlight";
+
+const HISTORICAL_PRIOR_LAYER_ID =
+  "historical-period-prior";
 
 const SELECTED_SEGMENT_SOURCE_ID =
   "via-roma-selected-segment";
@@ -573,6 +589,17 @@ const [
   setMapReady,
 ] = useState(false);
 
+const [
+  selectedHistoricalPeriodId,
+  setSelectedHistoricalPeriodId,
+] = useState<string>("");
+
+const selectedHistoricalPeriod =
+  HISTORICAL_PERIODS.find(
+    (period) =>
+      period.id ===
+      selectedHistoricalPeriodId
+  ) ?? null;
 
   // -------------------------------------------------------
   // Map initialization
@@ -656,6 +683,69 @@ const [
                     feature.properties ??
                     {};
 
+
+                  const matchingPeriods =
+                    matchingHistoricalPeriods(
+                      properties
+                        .construction_period
+                    );
+                    const parsedConstructionPeriod =
+                      parseConstructionPeriod(
+                        properties.construction_period
+                      );
+
+
+                    const firstHistoricalPeriod =
+                      HISTORICAL_PERIODS[0];
+
+
+                    const beforeFirstHistoricalPeriod =
+                      parsedConstructionPeriod !== null &&
+                      parsedConstructionPeriod.endYear <
+                        firstHistoricalPeriod.startYear;
+
+
+                    const hasConstructionAttribution =
+                      typeof properties
+                        .construction_period ===
+                        "string" &&
+                      properties
+                        .construction_period
+                        .trim()
+                        .length > 0;
+
+
+                    const unparsedConstructionPeriod =
+                      hasConstructionAttribution &&
+                      parsedConstructionPeriod === null;
+
+                  const matchingPeriodIds =
+                    new Set(
+                      matchingPeriods.map(
+                        (period) =>
+                          period.id
+                      )
+                    );
+
+
+                  const historicalPeriodProperties =
+                    Object.fromEntries(
+
+                      HISTORICAL_PERIODS.map(
+                        (period) => [
+
+                          `historical_period_${period.id}`,
+
+                          matchingPeriodIds.has(
+                            period.id
+                          ),
+
+                        ]
+                      )
+
+                    );
+
+
                   return {
                     ...feature,
 
@@ -669,6 +759,8 @@ const [
                           properties
                             .construction_period
                         ),
+
+                      ...historicalPeriodProperties,
                     },
                   };
                 }
@@ -779,6 +871,162 @@ const [
               map.addLayer(
                 networkLayer
               );
+            }
+          }
+          if (
+            !map.getLayer(
+              HISTORICAL_PERIOD_LAYER_ID
+            )
+          ) {
+
+          if (
+            !map.getLayer(
+              HISTORICAL_PRIOR_LAYER_ID
+            )
+          ) {
+
+            const historicalPriorLayer:
+              LineLayerSpecification = {
+
+              id:
+                HISTORICAL_PRIOR_LAYER_ID,
+
+              type:
+                "line" as const,
+
+              source:
+                NETWORK_SOURCE_ID,
+
+              layout: {
+                visibility:
+                  "none",
+
+                "line-join":
+                  "round" as const,
+
+                "line-cap":
+                  "round" as const,
+              },
+
+              paint: {
+
+                "line-color":
+                  "#9a6b32",
+
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+
+                  4,
+                  1.8,
+
+                  7,
+                  3,
+
+                  10,
+                  4.5,
+                ],
+
+                "line-opacity":
+                  0.75,
+              },
+            };
+
+
+            if (
+              map.getLayer(
+                ROUTE_LAYER_ID
+              )
+            ) {
+
+              map.addLayer(
+                historicalPriorLayer,
+                ROUTE_LAYER_ID
+              );
+
+            }
+            else {
+
+              map.addLayer(
+                historicalPriorLayer
+              );
+
+            }
+          }
+
+            const historicalPeriodLayer:
+              LineLayerSpecification = {
+
+              id:
+                HISTORICAL_PERIOD_LAYER_ID,
+
+              type:
+                "line" as const,
+
+              source:
+                NETWORK_SOURCE_ID,
+
+              layout: {
+                visibility:
+                  "none",
+
+                "line-join":
+                  "round" as const,
+
+                "line-cap":
+                  "round" as const,
+              },
+
+              paint: {
+
+                "line-color":
+                  "#e6a817",
+
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+
+                  4,
+                  2.5,
+
+                  7,
+                  4,
+
+                  10,
+                  6,
+                ],
+
+                "line-opacity":
+                  0.95,
+              },
+            };
+
+
+            /*
+            * Historical-period evidence should sit
+            * above the background transportation
+            * network but below a calculated route.
+            */
+            if (
+              map.getLayer(
+                ROUTE_LAYER_ID
+              )
+            ) {
+
+              map.addLayer(
+                historicalPeriodLayer,
+                ROUTE_LAYER_ID
+              );
+
+            }
+            else {
+
+              map.addLayer(
+                historicalPeriodLayer
+              );
+
             }
           }
           const inspectSegment = (
@@ -1120,6 +1368,177 @@ const [
 
   }, []);
 
+  // -------------------------------------------------------
+  // Historical period evidence highlighting
+  // -------------------------------------------------------
+
+  useEffect(() => {
+
+    const map =
+      mapRef.current;
+
+
+    if (
+      !map ||
+      !mapReady ||
+      !map.getLayer(
+        HISTORICAL_PERIOD_LAYER_ID
+      ) ||
+      !map.getLayer(
+        HISTORICAL_PRIOR_LAYER_ID
+      )
+    ) {
+      return;
+    }
+
+
+    if (
+      !selectedHistoricalPeriodId
+    ) {
+
+      map.setLayoutProperty(
+        HISTORICAL_PERIOD_LAYER_ID,
+        "visibility",
+        "none"
+      );
+
+      map.setLayoutProperty(
+        HISTORICAL_PRIOR_LAYER_ID,
+        "visibility",
+        "none"
+      );
+
+      return;
+    }
+
+
+    const selectedIndex =
+      HISTORICAL_PERIODS.findIndex(
+        (period) =>
+          period.id ===
+          selectedHistoricalPeriodId
+      );
+
+
+    if (
+      selectedIndex < 0
+    ) {
+      return;
+    }
+
+
+    const selectedPeriod =
+      HISTORICAL_PERIODS[
+        selectedIndex
+      ];
+
+
+    /*
+    * Gold:
+    * construction/formalization evidence
+    * associated with the selected period.
+    */
+    const currentPeriodFilter:
+      FilterSpecification = [
+
+      "==",
+
+      [
+        "get",
+        `historical_period_${selectedPeriod.id}`,
+      ],
+
+      true,
+
+    ];
+
+
+    map.setFilter(
+      HISTORICAL_PERIOD_LAYER_ID,
+      currentPeriodFilter
+    );
+
+
+    /*
+    * Bronze:
+    * evidence accumulated before the
+    * selected period.
+    *
+    * This also includes parseable evidence
+    * entirely before Via Roma's first
+    * displayed period (264 BCE).
+    */
+    const previousPeriods =
+      HISTORICAL_PERIODS.slice(
+        0,
+        selectedIndex
+      );
+
+
+    const priorExpressions:
+      ExpressionSpecification[] = [
+
+      [
+        "==",
+        [
+          "get",
+          "historical_period_before_first",
+        ],
+        true,
+      ],
+
+      ...previousPeriods.map(
+        (period) => [
+
+          "==",
+
+          [
+            "get",
+            `historical_period_${period.id}`,
+          ],
+
+          true,
+
+        ] as ExpressionSpecification
+      ),
+
+    ];
+
+
+    const priorPeriodFilter:
+      FilterSpecification = [
+
+      "any",
+
+      ...priorExpressions,
+
+    ];
+
+
+    map.setFilter(
+      HISTORICAL_PRIOR_LAYER_ID,
+      priorPeriodFilter
+    );
+
+
+    map.setLayoutProperty(
+      HISTORICAL_PRIOR_LAYER_ID,
+      "visibility",
+      "visible"
+    );
+
+
+    map.setLayoutProperty(
+      HISTORICAL_PERIOD_LAYER_ID,
+      "visibility",
+      "visible"
+    );
+
+  }, [
+    selectedHistoricalPeriodId,
+    mapReady,
+    networkLoading,
+  ]);
 
   // -------------------------------------------------------
   // Backend health check
@@ -2555,6 +2974,185 @@ const [
             )
           }
 
+          <div
+            style={{
+              marginTop: "16px",
+              marginBottom: "16px",
+            }}
+          >
+
+            <label
+              htmlFor="historical-period"
+              style={{
+                display: "block",
+                fontWeight: 600,
+                marginBottom: "6px",
+              }}
+            >
+              Historical Context
+            </label>
+
+
+            <select
+              id="historical-period"
+
+              value={
+                selectedHistoricalPeriodId
+              }
+
+              onChange={
+                (event) =>
+                  setSelectedHistoricalPeriodId(
+                    event.target.value
+                  )
+              }
+
+              style={{
+                width: "100%",
+                padding: "8px",
+                borderRadius: "4px",
+              }}
+            >
+
+              <option value="">
+                No historical period selected
+              </option>
+
+
+              {
+                HISTORICAL_PERIODS.map(
+                  (period) => (
+
+                    <option
+                      key={
+                        period.id
+                      }
+
+                      value={
+                        period.id
+                      }
+                    >
+                      {
+                        period.shortName
+                      }
+                      {" — "}
+                      {
+                        period.displayRange
+                      }
+                    </option>
+
+                  )
+                )
+              }
+
+            </select>
+
+
+            {
+            selectedHistoricalPeriod &&
+            (
+              <div
+                style={{
+                  marginTop: "10px",
+                  padding: "10px",
+                  borderRadius: "6px",
+                  background:
+                    "rgba(255, 255, 255, 0.06)",
+                  fontSize: "0.85rem",
+                  lineHeight: 1.45,
+                }}
+              >
+
+                <div
+                  style={{
+                    marginBottom: "6px",
+                  }}
+                >
+
+                  <strong>
+                    {
+                      selectedHistoricalPeriod.name
+                    }
+                  </strong>
+
+                  {" — "}
+
+                  {
+                    selectedHistoricalPeriod
+                      .displayRange
+                  }
+
+                </div>
+
+
+                <div
+                  style={{
+                    marginBottom: "8px",
+                  }}
+                >
+
+                  {
+                    selectedHistoricalPeriod
+                      .description
+                  }
+
+                </div>
+
+
+                <div
+                  style={{
+                    fontSize: "0.8rem",
+                    opacity: 0.8,
+                  }}
+                >
+
+                <div
+                  style={{
+                    marginTop: "8px",
+                  }}
+                >
+                  <div>
+                    <strong>
+                      Gold:
+                    </strong>{" "}
+                    construction or formalization
+                    evidence associated with the
+                    selected period.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: "4px",
+                    }}
+                  >
+                    <strong>
+                      Bronze:
+                    </strong>{" "}
+                    construction evidence associated
+                    with earlier periods.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: "8px",
+                      opacity: 0.8,
+                    }}
+                  >
+                    Highlighting represents cumulative
+                    historical evidence. It does not
+                    prove that every earlier route
+                    remained operational throughout the
+                    selected period.
+                  </div>
+                </div>
+
+                </div>
+
+              </div>
+            )
+          }
+
+          </div>
 
           <div className="search-field">
 
@@ -3134,6 +3732,28 @@ const [
                     <p>
                       <strong>
                         Construction attribution:
+                        {
+                        selectedSegment
+                          .construction_period &&
+                        parseConstructionPeriod(
+                          selectedSegment
+                            .construction_period
+                        ) === null &&
+                        (
+                          <p
+                            className="chronology-note"
+                          >
+                            <small>
+                              This construction attribution
+                              is preserved from the source but
+                              is not automatically assigned to
+                              a Via Roma historical period
+                              because its date is ambiguous or
+                              unavailable.
+                            </small>
+                          </p>
+                        )
+                      }
                       </strong>{" "}
 
                       {
