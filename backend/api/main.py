@@ -1,12 +1,14 @@
 from fastapi import (
     FastAPI,
     HTTPException,
-    Query,
+    Query,  
 )
 
 from backend.routing.service import (
     RoutingService,
 )
+
+from typing import Literal
 
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
@@ -197,13 +199,46 @@ def route(
             "Origin Pleiades place ID."
         ),
     ),
+
     destination: int = Query(
         ...,
         description=(
             "Destination Pleiades place ID."
         ),
     ),
+
+    method: Literal["distance", "time"] = Query(
+        "distance",
+        description=(
+            "Routing optimization method: "
+            "distance or estimated travel time."
+        ),
+    ),
 ):
+
+    try:
+
+        result = router.route(
+            origin,
+            destination,
+            method=method,
+        )
+
+    except KeyError as exc:
+
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        ) from exc
+
+    except ValueError as exc:
+
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    return result
 
     try:
 

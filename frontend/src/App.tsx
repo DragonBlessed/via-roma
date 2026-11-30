@@ -166,6 +166,9 @@ type RouteSegment = {
 
   coordinates:
   number[][];
+
+  travel_time_days:
+  number;
 };
 
 type SelectedSegment = {
@@ -414,6 +417,9 @@ function formatChronologyRange(
   );
 }
 
+type RoutingMethod =
+  | "distance"
+  | "time";
 
 type RouteResponse = {
   origin: Place;
@@ -442,6 +448,15 @@ type RouteResponse = {
 
   segments:
   RouteSegment[];
+
+  routing_method:
+  RoutingMethod;
+
+  estimated_travel_time_days:
+    number;
+
+  travel_time_by_mode_days:
+    Record<string, number>;
 };
 
 
@@ -593,6 +608,13 @@ const [
   selectedHistoricalPeriodId,
   setSelectedHistoricalPeriodId,
 ] = useState<string>("");
+
+const [
+  routingMethod,
+  setRoutingMethod,
+] = useState<RoutingMethod>(
+  "distance"
+);
 
 const selectedHistoricalPeriod =
   HISTORICAL_PERIODS.find(
@@ -2663,7 +2685,7 @@ const selectedHistoricalPeriod =
             .pleiades_id
           }&destination=${selectedDestination
             .pleiades_id
-          }`
+          }&method=${routingMethod}`
 
         );
 
@@ -3366,6 +3388,54 @@ const selectedHistoricalPeriod =
 
           </div>
 
+          <div className="search-field">
+
+            <label htmlFor="routing-method">
+              Routing Method
+            </label>
+
+            <select
+              id="routing-method"
+
+              value={
+                routingMethod
+              }
+
+              disabled={
+                routeLoading
+              }
+
+              onChange={
+                (event) => {
+
+                  setRoutingMethod(
+                    event.target.value as RoutingMethod
+                  );
+
+                  clearRoute();
+
+                }
+              }
+
+              style={{
+                width: "100%",
+                padding: "10px",
+                borderRadius: "4px",
+              }}
+            >
+
+              <option value="distance">
+                Shortest Distance
+              </option>
+
+              <option value="time">
+                Fastest Estimated Travel
+              </option>
+
+            </select>
+
+          </div>
+
 
           {
             selectedOrigin &&
@@ -3485,6 +3555,20 @@ const selectedHistoricalPeriod =
 
                 </p>
 
+                <p>
+
+                  <strong>
+                    Routing method:
+                  </strong>{" "}
+
+                  {
+                    route.routing_method === "time"
+                      ? "Fastest Estimated Travel"
+                      : "Shortest Distance"
+                  }
+
+                </p>
+
 
                 <p>
 
@@ -3518,6 +3602,22 @@ const selectedHistoricalPeriod =
                   {
                     route.node_count
                   }
+
+                </p>
+
+                <p>
+
+                  <strong>
+                    Estimated travel time:
+                  </strong>{" "}
+
+                  {
+                    route
+                      .estimated_travel_time_days
+                      .toFixed(2)
+                  }
+
+                  {" "}days
 
                 </p>
 
@@ -3572,6 +3672,56 @@ const selectedHistoricalPeriod =
                   )
                 }
 
+                <h4>
+  Estimated Travel Time by Mode
+</h4>
+
+                {
+                  Object.entries(
+                    route.travel_time_by_mode_days
+                  ).map(
+                    ([mode, duration]) => (
+
+                      <p key={mode}>
+
+                        <strong>
+                          {mode}:
+                        </strong>{" "}
+
+                        {
+                          duration.toFixed(2)
+                        }
+
+                        {" "}days
+
+                      </p>
+
+                    )
+                  )
+                }
+
+                <p className="chronology-note">
+                  <small>
+
+                    Travel times are simplified estimates
+                    based on 30 km/day by road,
+                    120 km/day by sea,
+                    and 40 km/day by river.
+
+                    {" "}
+
+                    Transfer connectors include a
+                    three-hour penalty per traversal.
+
+                    {" "}
+
+                    Estimates do not account for
+                    seasonal weather, terrain,
+                    river-current direction,
+                    or transportation availability.
+
+                  </small>
+                </p>
 
               </div>
             )

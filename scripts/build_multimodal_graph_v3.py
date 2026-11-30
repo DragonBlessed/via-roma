@@ -71,6 +71,26 @@ def parse_args():
             "without enabling every review candidate."
         ),
     )
+    
+    parser.add_argument(
+        "--candidate-file",
+        type=Path,
+        default=None,
+        help=(
+            "Optional alternative maritime "
+            "candidate dataset."
+        ),
+    )
+
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional alternative graph "
+            "output directory."
+        ),
+    )
 
     return parser.parse_args()
 
@@ -94,27 +114,42 @@ ROADS_INPUT = (
 )
 
 CANDIDATES_INPUT = (
-    PROCESSED_DIR
-    / f"{SCOPE}_maritime_transfer_candidates.csv"
+    ARGS.candidate_file
+    if ARGS.candidate_file is not None
+    else (
+        PROCESSED_DIR
+        / f"{SCOPE}_maritime_transfer_candidates.csv"
+    )
+)
+
+OUTPUT_DIR = (
+    ARGS.output_dir
+    if ARGS.output_dir is not None
+    else PROCESSED_DIR
+)
+
+OUTPUT_DIR.mkdir(
+    parents=True,
+    exist_ok=True,
 )
 
 GRAPH_OUTPUT = (
-    PROCESSED_DIR
+    OUTPUT_DIR
     / f"{SCOPE}_graph_v3_candidate.pkl"
 )
 
 PLACE_MAPPING_OUTPUT = (
-    PROCESSED_DIR
+    OUTPUT_DIR
     / f"{SCOPE}_graph_v3_candidate_place_nodes.csv"
 )
 
 TRANSFER_LOG_OUTPUT = (
-    PROCESSED_DIR
+    OUTPUT_DIR
     / f"{SCOPE}_graph_v3_transfer_log.csv"
 )
 
 TRANSFER_GEOJSON_OUTPUT = (
-    PROCESSED_DIR
+    OUTPUT_DIR
     / f"{SCOPE}_graph_v3_maritime_transfers.geojson"
 )
 
@@ -1184,16 +1219,50 @@ else:
     )
 
 
+# ---------------------------------------------------------
+# Component-merging candidates
+# ---------------------------------------------------------
+
+component_merge_mask = (
+    candidates["would_merge_components"]
+    .fillna(False)
+)
+
+standard_selection_mask = (
+    (strong_mask | review_mask)
+    & component_merge_mask
+)
+
+
+# ---------------------------------------------------------
+# Evidence-approved local transfers
+#
+# Approved connections may improve accessibility even
+# when both networks already belong to the same component.
+# ---------------------------------------------------------
+
+approved_local_mask = (
+
+    candidates["id"].isin(
+        approved_review_ids
+    )
+
+    & candidates["candidate_status"].isin([
+        "strong_candidate",
+        "review_candidate",
+        "already_same_component",
+    ])
+
+    & (candidates["land_distance_km"] <= 5.0)
+
+    & (candidates["sea_distance_km"] <= 5.0)
+
+)
+
+
 selected = candidates[
-    (
-        strong_mask
-        | review_mask
-    )
-    & candidates[
-        "would_merge_components"
-    ].fillna(
-        False
-    )
+    standard_selection_mask
+    | approved_local_mask
 ].copy()
 
 

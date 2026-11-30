@@ -88,6 +88,16 @@ def parse_args():
             "Optional curated maritime-transfer override CSV."
         ),
     )
+    
+    parser.add_argument(
+        "--audit-all-places",
+        action="store_true",
+        help=(
+            "Audit all regional routing places "
+            "for potential maritime connectivity, "
+            "regardless of Pleiades maritime type."
+        ),
+    )
 
     return parser.parse_args()
 
@@ -282,13 +292,6 @@ def nearest_segments(places_metric, segments_metric, prefix):
         rsuffix=prefix,
     )
 
-    joined = (
-        joined
-        .sort_values(f"{prefix}_distance_m")
-        .drop_duplicates(subset="id")
-        .copy()
-    )
-
     # sjoin_nearest suffixes right-hand columns when names collide.
     # Normalize the relevant names so downstream code is stable.
     rename_candidates = {
@@ -310,6 +313,26 @@ def nearest_segments(places_metric, segments_metric, prefix):
             actual_renames[old] = new
 
     joined = joined.rename(columns=actual_renames)
+    
+    # Resolve equally close transportation segments
+# deterministically using their Itiner-e IDs.
+
+    joined = (
+        joined
+        .sort_values(
+            [
+                "id",
+                f"{prefix}_distance_m",
+                f"{prefix}_itinere_id",
+            ],
+            kind="stable",
+        )
+        .drop_duplicates(
+            subset="id",
+            keep="first",
+        )
+        .copy()
+    )
 
     joined[f"{prefix}_distance_km"] = (
         joined[f"{prefix}_distance_m"] / 1000.0
@@ -511,6 +534,10 @@ def main():
             force_maritime_ids
         )
     )
+    
+    if args.audit_all_places:
+
+        maritime_places = places.copy()
 
     maritime_places["maritime_types"] = maritime_places[
         "routing_type_set"
