@@ -234,6 +234,15 @@ function isUnknownChronologyDate(
   );
 }
 
+const CHRONOLOGY_EVIDENCE = {
+  explicit_range: { label: "Explicit date range", color: "#163b77" },
+  partial_date: { label: "Partial explicit date evidence", color: "#1c6040" },
+  construction_attribution_only: {
+    label: "Construction attribution only",
+    color: "#821951",
+  },
+  none: { label: "No usable chronology", color: "rgba(74, 80, 90, 0.45)" },
+} as const;
 
 type ChronologyEvidenceLevel =
   | "explicit_range"
@@ -569,6 +578,11 @@ function App() {
   ] = useState(true);
 
   const [
+    romanEmpireVisible,
+    setRomanEmpireVisible,
+  ] = useState(false);
+
+  const [
     chronologyEvidenceVisible,
     setChronologyEvidenceVisible,
   ] = useState(false);
@@ -644,7 +658,7 @@ const selectedHistoricalPeriod =
           mapContainer.current,
 
         style:
-          "https://demotiles.maplibre.org/style.json",
+          "/basemap/physical-style.json",
 
         center: [
           16.0,
@@ -783,6 +797,11 @@ const selectedHistoricalPeriod =
                         ),
 
                       ...historicalPeriodProperties,
+                      historical_period_before_first:
+                        beforeFirstHistoricalPeriod,
+
+                      historical_period_unparsed:
+                        unparsedConstructionPeriod,
                     },
                   };
                 }
@@ -1390,6 +1409,43 @@ const selectedHistoricalPeriod =
 
   }, []);
 
+  useEffect(() => {
+
+    const map = mapRef.current;
+
+    if (!map || !mapReady) {
+      return;
+    }
+
+    const visibility =
+      romanEmpireVisible
+        ? "visible"
+        : "none";
+
+    const layers = [
+      "roman-empire-fill",
+      "roman-empire-border",
+    ];
+
+    for (const layerId of layers) {
+
+      if (map.getLayer(layerId)) {
+
+        map.setLayoutProperty(
+          layerId,
+          "visibility",
+          visibility
+        );
+
+      }
+
+    }
+
+  }, [
+    romanEmpireVisible,
+    mapReady,
+  ]);
+
   // -------------------------------------------------------
   // Historical period evidence highlighting
   // -------------------------------------------------------
@@ -1802,6 +1858,11 @@ const selectedHistoricalPeriod =
         "text-field": [
           "get",
           "name",
+        ],
+
+          "text-font": [
+          "Arial",
+          "sans-serif",
         ],
 
         "text-size": [
@@ -2822,22 +2883,13 @@ const selectedHistoricalPeriod =
       "line-color",
       nextVisible
         ? [
-          "match",
-          [
-            "get",
-            "chronology_evidence",
-          ],
-
-          "explicit_range",
-          "#2f6f44",
-
-          "partial_date",
-          "#b7791f",
-
-          "construction_attribution_only",
-          "#6b5b95",
-
-          "#9a9a9a",
+            "match",
+            ["get", "chronology_evidence"],
+            "explicit_range", CHRONOLOGY_EVIDENCE.explicit_range.color,
+            "partial_date", CHRONOLOGY_EVIDENCE.partial_date.color,
+            "construction_attribution_only",
+            CHRONOLOGY_EVIDENCE.construction_attribution_only.color,
+            CHRONOLOGY_EVIDENCE.none.color,
         ]
         : [
           "match",
@@ -2860,7 +2912,7 @@ const selectedHistoricalPeriod =
       NETWORK_LAYER_ID,
       "line-opacity",
       nextVisible
-        ? 0.9
+        ? 1
         : 0.75
     );
   }
@@ -2911,6 +2963,31 @@ const selectedHistoricalPeriod =
           </label>
 
           <label className="network-toggle">
+            <input
+              type="checkbox"
+              checked={romanEmpireVisible}
+              onChange={(event) =>
+                setRomanEmpireVisible(
+                  event.target.checked
+                )
+              }
+            />
+
+            <span>
+              Show Roman Empire (200 CE)
+            </span>
+
+          </label>
+
+          {romanEmpireVisible && (
+            <p className="basemap-note">
+              Reconstructed imperial extent in
+              200 CE. Independent of the selected
+              historical period and routing calculations.
+            </p>
+          )}
+
+          <label className="network-toggle">
 
             <input
               type="checkbox"
@@ -2932,39 +3009,23 @@ const selectedHistoricalPeriod =
 
           </label>
 
-          {
-            chronologyEvidenceVisible &&
-            (
-              <div
-                className="network-status"
-                style={{
-                  display: "grid",
-                  gap: "4px",
-                  marginTop: "6px",
-                }}
-              >
-                <strong>
-                  Chronology evidence
-                </strong>
-
-                <span>
-                  ● Explicit date range
-                </span>
-
-                <span>
-                  ◐ Partial explicit date evidence
-                </span>
-
-                <span>
-                  ◆ Construction attribution only
-                </span>
-
-                <span>
-                  ○ No usable chronology
-                </span>
-              </div>
-            )
-          }
+          {chronologyEvidenceVisible && (
+            <div className="chronology-legend">
+              <strong>Chronology evidence</strong>
+              <ul>
+                {Object.entries(CHRONOLOGY_EVIDENCE).map(([key, { label, color }]) => (
+                  <li key={key}>
+                    <span
+                      className="chronology-swatch"
+                      style={{ color }}
+                      aria-hidden="true"
+                    />
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {
             networkLoading &&
@@ -3482,37 +3543,24 @@ const selectedHistoricalPeriod =
                 </small>
 
 
-                <button
-
-                  className="route-button"
-
-                  type="button"
-
-                  disabled={
-                    routeLoading
-                  }
-
-                  onClick={
-                    calculateRoute
-                  }
-
-                >
-
-                  {
-                    routeLoading
-
-                      ? "Calculating..."
-
-                      : "Calculate Route"
-                  }
-
-                </button>
-
-
               </div>
             )
           }
 
+          <button
+            className="route-button"
+            type="button"
+            disabled={!selectedOrigin || !selectedDestination || routeLoading}
+            onClick={calculateRoute}
+          >
+            {routeLoading ? "Calculating..." : "Calculate Route"}
+          </button>
+
+          {(!selectedOrigin || !selectedDestination) && (
+            <p className="route-button-hint">
+              Select an origin and destination from the search results.
+            </p>
+          )}
 
           {
             routeError &&
@@ -3874,46 +3922,23 @@ const selectedHistoricalPeriod =
                   )
                 }
 
-
-                {
-                  selectedSegment
-                    .construction_period &&
-                  (
+                {selectedSegment.construction_period && (
+                  <>
                     <p>
-                      <strong>
-                        Construction attribution:
-                        {
-                        selectedSegment
-                          .construction_period &&
-                        parseConstructionPeriod(
-                          selectedSegment
-                            .construction_period
-                        ) === null &&
-                        (
-                          <p
-                            className="chronology-note"
-                          >
-                            <small>
-                              This construction attribution
-                              is preserved from the source but
-                              is not automatically assigned to
-                              a Via Roma historical period
-                              because its date is ambiguous or
-                              unavailable.
-                            </small>
-                          </p>
-                        )
-                      }
-                      </strong>{" "}
-
-                      {
-                        selectedSegment
-                          .construction_period
-                      }
+                      <strong>Construction attribution:</strong>{" "}
+                      {selectedSegment.construction_period}
                     </p>
-                  )
-                }
-
+                    {parseConstructionPeriod(selectedSegment.construction_period) === null && (
+                      <p className="chronology-note">
+                        <small>
+                          This construction attribution is preserved from the source but is not
+                          automatically assigned to a Via Roma historical period because its date
+                          is ambiguous or unavailable.
+                        </small>
+                      </p>
+                    )}
+                  </>
+                )}
 
                 {
                   selectedSegment.itinere_id !=

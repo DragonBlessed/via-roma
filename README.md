@@ -2,74 +2,30 @@
 
 **Roman Transportation Network Explorer**
 
+Explore reconstructed Roman transportation networks across the Mediterranean and compare routes by distance and estimated travel time.
 
-A capstone project for exploring and analyzing reconstructed Roman
+## Features
 
-transportation networks across different time periods.
+- Physical basemap, optional Roman Empire overlay for 200 CE, and historical period highlighting.
+- Historical place search, segment details, and coloring by chronology evidence.
+- Shortest-distance and fastest estimated travel routes across road, river, sea, and transfer connections.
 
+## Stack
 
-
-## Planned Features
-
-
-
-- Interactive Roman transportation map
-
-- Historical network periods
-
-- Settlement and road metadata
-
-- Shortest-path routing using Dijkstra's algorithm
-
-- Historical source attribution
-
-- Network analysis
-
-- Potential multimodal road, river, and sea routing
-
-
-
-## Planned Stack
-
-
-
-- React
-
-- TypeScript
-
-- MapLibre GL JS
-
-- Python
-
-- FastAPI
-
-- PostgreSQL
-
-- PostGIS
-
-- GeoPandas
-
-- Shapely
+React, TypeScript, Vite, and MapLibre GL JS for the frontend. Python, FastAPI, and Uvicorn for the backend.
 
 ## Run Instructions
 
-Via Roma currently uses:
-
-- Python / FastAPI for the backend
-- Graph v2 for transportation routing
-- a Dijkstra implementation
-- React + TypeScript + Vite for the frontend
-- MapLibre GL JS for map visualization
-
 ### Data
 
-Large raw and generated GIS/network files are not intended
-to be stored directly in the Git repository.
+Place the validated Graph V3.2 files in `data/processed/`. Git excludes these generated files.
 
-The processing pipeline generates the runtime graph from the
-Pleiades and Itiner-e source datasets. Required generated
-runtime artifacts must therefore be created locally before
-starting the backend.
+- `mediterranean_graph_v3.pkl`
+- `mediterranean_graph_v3_place_nodes.csv`
+
+The [locked rebuild](docs/graph-v3-2-routing-validation.md#reproducibility) starts from existing V2 inputs and writes `_candidate` files. Use the validated outputs at the runtime paths above.
+
+Copy `physical-style.json` from the prepared checkout into `frontend/public/basemap/`, with the four GeoJSON files listed in [Data Sources](docs/data-sources.md).
 
 ### Backend
 
@@ -77,10 +33,34 @@ From the project root:
 
 ```powershell
 conda activate roman-capstone
-uvicorn backend.api.main:app --reload
+python -m uvicorn backend.api.main:app --reload
+```
 
-From the frontend directory:
+Check <http://127.0.0.1:8000/health>. Graph V3.2 has 15,349 nodes, 38,842 directed edges, and 7,202 mapped places.
+
+### Frontend
+
+In a second PowerShell window, from the project root, use Node.js 22.12 or newer on a supported Node release:
 
 ```powershell
-npm install
-npm run dev
+cd frontend
+npm ci
+npm run dev -- --port 5173 --strictPort
+```
+
+Open <http://localhost:5173>. Run `npm ci` on first setup or after the lockfile changes. Use `npm run build` to check the production bundle.
+
+## Demo
+
+Select **Roma** and **Constantinopolis**. Compare both routing methods, toggle the Roman Empire and chronology layers, then inspect a segment. See [verified route results](docs/graph-v3-2-routing-validation.md#production-application-validation).
+
+## Interpretation
+
+Travel times use simplified speeds and transfer penalties. Historical highlighting and the reconstructed 200 CE boundary provide map context. Routing uses the loaded transportation graph.
+
+## Documentation
+
+- [Data Sources](docs/data-sources.md)
+- [Data Dictionary](docs/data-dictionary.md)
+- [Graph V3.2 Routing and Validation](docs/graph-v3-2-routing-validation.md)
+- [Map and Interface Validation](docs/map-and-interface-validation.md)
