@@ -1,0 +1,109 @@
+{
+    "version":  8,
+    "name":  "Via Roma Physical Geography",
+    "sources":  {
+                    "land":  {
+                                 "type":  "geojson",
+                                 "data":  "/basemap/land.geojson",
+                                 "attribution":  "Natural Earth"
+                             },
+                    "lakes":  {
+                                  "type":  "geojson",
+                                  "data":  "/basemap/lakes.geojson"
+                              },
+                    "rivers":  {
+                                   "type":  "geojson",
+                                   "data":  "/basemap/rivers.geojson"
+                               },
+                    "roman-empire":  {
+                                         "type":  "geojson",
+                                         "data":  "/basemap/roman-empire-200.geojson",
+                                         "attribution":  "Ancient World Mapping Center / OpenStreetMap contributors (ODbL 1.0)"
+                                     }
+                },
+    "layers":  [
+                   {
+                       "id":  "ocean",
+                       "type":  "background",
+                       "paint":  {
+                                     "background-color":  "#b8ced6"
+                                 }
+                   },
+                   {
+                       "id":  "land",
+                       "type":  "fill",
+                       "source":  "land",
+                       "paint":  {
+                                     "fill-color":  "#e8dfc7",
+                                     "fill-antialias":  true
+                                 }
+                   },
+                   {
+                       "id":  "roman-empire-fill",
+                       "type":  "fill",
+                       "source":  "roman-empire",
+                       "layout":  {
+                                      "visibility":  "none"
+                                  },
+                       "paint":  {
+                                     "fill-opacity":  0.22,
+                                     "fill-color":  "#aa5143"
+                                 }
+                   },
+                   {
+                       "id":  "roman-empire-border",
+                       "type":  "line",
+                       "source":  "roman-empire",
+                       "layout":  {
+                                      "visibility":  "none"
+                                  },
+                       "paint":  {
+                                     "line-width":  1.6,
+                                     "line-color":  "#963e36",
+                                     "line-opacity":  0.85
+                                 }
+                   },
+                   {
+                       "id":  "coastlines",
+                       "type":  "line",
+                       "source":  "land",
+                       "paint":  {
+                                     "line-color":  "#8d9b9b",
+                                     "line-width":  0.7,
+                                     "line-opacity":  0.8
+                                 }
+                   },
+                   {
+                       "id":  "lakes",
+                       "type":  "fill",
+                       "source":  "lakes",
+                       "paint":  {
+                                     "fill-color":  "#b8ced6"
+                                 }
+                   },
+                   {
+                       "id":  "rivers",
+                       "type":  "line",
+                       "source":  "rivers",
+                       "paint":  {
+                                     "line-color":  "#829fab",
+                                     "line-width":  [
+                                                        "interpolate",
+                                                        [
+                                                            "linear"
+                                                        ],
+                                                        [
+                                                            "zoom"
+                                                        ],
+                                                        3,
+                                                        0.3,
+                                                        6,
+                                                        0.8,
+                                                        10,
+                                                        1.5
+                                                    ],
+                                     "line-opacity":  0.65
+                                 }
+                   }
+               ]
+}

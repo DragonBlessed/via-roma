@@ -309,3 +309,99 @@ input {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+.basemap-note {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  opacity: 0.8;
+  margin: 4px 0 12px 20px;
+}
+
+.route-button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid #e1b76a;
+  border-radius: 6px;
+  background: #e1b76a;
+  color: #211a0d;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.route-button:hover:not(:disabled) {
+  background: #f0ca82;
+}
+
+.route-button:focus-visible {
+  outline: 2px solid #f7f4ed;
+  outline-offset: 3px;
+}
+
+.route-button:disabled {
+  background: #392f20;
+  border-color: #685637;
+  color: #d9ccaf;
+  cursor: default;
+}
+
+.route-button-hint,
+.chronology-note {
+  color: #d9ccaf;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.route-button-hint {
+  margin: 8px 0 0;
+}
+
+.network-toggle {
+  margin-bottom: 12px;
+}
+
+.network-status {
+  margin-top: 0;
+}
+
+.chronology-legend {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #685637;
+  border-radius: 6px;
+  background: #302615;
+  font-size: 0.8rem;
+}
+
+.chronology-legend ul {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chronology-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chronology-swatch {
+  display: grid;
+  flex: 0 0 22px;
+  height: 12px;
+  place-items: center;
+  border-radius: 3px;
+  background: #e8dfc7;
+}
+
+.chronology-swatch::before {
+  content: "";
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}

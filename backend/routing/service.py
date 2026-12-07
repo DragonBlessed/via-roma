@@ -7,6 +7,9 @@ from backend.routing.dijkstra import (
     dijkstra_shortest_path,
 )
 
+from backend.routing.travel_time import (
+    assign_travel_time_weights,
+)
 
 # ---------------------------------------------------------
 # Default project paths
@@ -76,7 +79,12 @@ class RoutingService:
         ) as f:
 
             self.graph = pickle.load(f)
-
+            
+        self.travel_time_weight_count = (
+            assign_travel_time_weights(
+                self.graph
+            )
+        )
 
         self._component_by_node = (
             self._component_index()
@@ -276,6 +284,26 @@ class RoutingService:
                         data.get(
                             "distance_km",
                             0.0,
+                        )
+                    ),
+                    "certainty": (
+                        data.get(
+                            "certainty"
+                        )
+                    ),
+                    "lower_date": (
+                        data.get(
+                            "lower_date"
+                        )
+                    ),
+                    "upper_date": (
+                        data.get(
+                            "upper_date"
+                        )
+                    ),
+                    "construction_period": (
+                        data.get(
+                            "construction_period"
                         )
                     ),
                 },
@@ -552,6 +580,11 @@ class RoutingService:
                     "distance_km"
                 ]
             ),
+            "travel_time_days": float(
+                attrs[
+                    "travel_time_days"
+                ]
+            ),
             "certainty": (
                 attrs.get(
                     "certainty"
@@ -649,7 +682,22 @@ class RoutingService:
         self,
         origin_pleiades_id,
         destination_pleiades_id,
+        method="distance",
     ):
+        routing_weights = {
+            "distance": "distance_km",
+            "time": "travel_time_days",
+        }
+
+        if method not in routing_weights:
+
+            raise ValueError(
+                f"Unsupported routing method: {method}"
+            )
+
+        routing_weight = (
+            routing_weights[method]
+        )
 
         origin = self.get_place(
             origin_pleiades_id
@@ -697,7 +745,7 @@ class RoutingService:
                 self.graph,
                 source_node,
                 target_node,
-                weight="distance_km",
+                weight=routing_weight,
             )
         )
 
@@ -737,6 +785,14 @@ class RoutingService:
         segment_distance_km = sum(
             segment[
                 "distance_km"
+            ]
+            for segment
+            in segments
+        )
+        
+        estimated_travel_time_days = sum(
+            segment[
+                "travel_time_days"
             ]
             for segment
             in segments
@@ -781,6 +837,22 @@ class RoutingService:
             in distance_by_mode.items()
         }
 
+        travel_time_by_mode = {}
+
+        for segment in segments:
+
+            mode = (
+                segment["transport_mode"]
+                or "unknown"
+            )
+
+            travel_time_by_mode[mode] = (
+                travel_time_by_mode.get(
+                    mode,
+                    0.0,
+                )
+                + segment["travel_time_days"]
+            )
 
         geometry = (
             self._route_geometry(
@@ -794,10 +866,18 @@ class RoutingService:
             "destination": (
                 destination
             ),
+            "routing_method": method,
+
             "distance_km": float(
-                result[
-                    "distance"
-                ]
+                segment_distance_km
+            ),
+
+            "estimated_travel_time_days": float(
+                estimated_travel_time_days
+            ),
+
+            "travel_time_by_mode_days": (
+                travel_time_by_mode
             ),
             "segment_distance_km": float(
                 segment_distance_km

@@ -20,9 +20,19 @@ import "./App.css";
 import * as maplibregl from "maplibre-gl";
 
 import type {
+  ExpressionSpecification,
+  FilterSpecification,
   LineLayerSpecification,
 } from "maplibre-gl";
 
+import {
+  HISTORICAL_PERIODS,
+} from "./data/historicalPeriods";
+
+import {
+  matchingHistoricalPeriods,
+  parseConstructionPeriod,
+} from "./utils/historicalPeriodMatching";
 
 setWorkerUrl(workerUrl);
 
@@ -42,11 +52,26 @@ const NETWORK_SOURCE_ID =
 const NETWORK_LAYER_ID =
   "via-roma-network-lines";
 
+const HISTORICAL_PERIOD_LAYER_ID =
+  "historical-period-highlight";
+
+const HISTORICAL_PRIOR_LAYER_ID =
+  "historical-period-prior";
+
 const SELECTED_SEGMENT_SOURCE_ID =
   "via-roma-selected-segment";
 
 const SELECTED_SEGMENT_LAYER_ID =
   "via-roma-selected-segment-line";
+
+const SUGGESTED_PLACES_SOURCE_ID =
+  "via-roma-suggested-places";
+
+const SUGGESTED_PLACES_CIRCLE_LAYER_ID =
+  "via-roma-suggested-place-circles";
+
+const SUGGESTED_PLACES_LABEL_LAYER_ID =
+  "via-roma-suggested-place-labels";
 
 type HealthResponse = {
   status: string;
@@ -141,6 +166,9 @@ type RouteSegment = {
 
   coordinates:
   number[][];
+
+  travel_time_days:
+  number;
 };
 
 type SelectedSegment = {
@@ -178,6 +206,230 @@ type SelectedSegment = {
   string | null;
 };
 
+function isUnknownChronologyDate(
+  value: number | string | null | undefined
+): boolean {
+
+  if (
+    value === null ||
+    value === ""
+  ) {
+    return true;
+  }
+
+  const numericValue =
+    Number(value);
+
+  if (
+    Number.isNaN(
+      numericValue
+    )
+  ) {
+    return false;
+  }
+
+  return (
+    numericValue === 0 ||
+    numericValue === 9999
+  );
+}
+
+const CHRONOLOGY_EVIDENCE = {
+  explicit_range: { label: "Explicit date range", color: "#163b77" },
+  partial_date: { label: "Partial explicit date evidence", color: "#1c6040" },
+  construction_attribution_only: {
+    label: "Construction attribution only",
+    color: "#821951",
+  },
+  none: { label: "No usable chronology", color: "rgba(74, 80, 90, 0.45)" },
+} as const;
+
+type ChronologyEvidenceLevel =
+  | "explicit_range"
+  | "partial_date"
+  | "construction_attribution_only"
+  | "none";
+
+
+function chronologyEvidenceLevel(
+  lowerDate:
+    number | string | null | undefined,
+  upperDate:
+    number | string | null | undefined,
+  constructionPeriod:
+    string | null | undefined
+): ChronologyEvidenceLevel {
+
+  const hasLower =
+    !isUnknownChronologyDate(
+      lowerDate
+    );
+
+  const hasUpper =
+    !isUnknownChronologyDate(
+      upperDate
+    );
+
+  const hasConstruction =
+    typeof constructionPeriod ===
+      "string" &&
+    constructionPeriod
+      .trim()
+      .length > 0;
+
+  if (
+    hasLower &&
+    hasUpper
+  ) {
+    return "explicit_range";
+  }
+
+  if (
+    hasLower ||
+    hasUpper
+  ) {
+    return "partial_date";
+  }
+
+  if (hasConstruction) {
+    return (
+      "construction_attribution_only"
+    );
+  }
+
+  return "none";
+}
+
+
+function chronologyEvidenceLabel(
+  lowerDate:
+    number | string | null | undefined,
+  upperDate:
+    number | string | null | undefined,
+  constructionPeriod:
+    string | null | undefined
+): string {
+
+  const level =
+    chronologyEvidenceLevel(
+      lowerDate,
+      upperDate,
+      constructionPeriod
+    );
+
+  if (
+    level === "explicit_range"
+  ) {
+    return "Explicit date range";
+  }
+
+  if (
+    level === "partial_date"
+  ) {
+    return "Partial explicit date evidence";
+  }
+
+  if (
+    level ===
+      "construction_attribution_only"
+  ) {
+    return "Construction attribution only";
+  }
+
+  return "No usable chronology";
+}
+
+
+function formatChronologyDate(
+  value: number | string | null
+): string {
+
+  if (
+    isUnknownChronologyDate(
+      value
+    )
+  ) {
+    return "Unknown";
+  }
+
+  const numericValue =
+    Number(value);
+
+  if (
+    Number.isNaN(
+      numericValue
+    )
+  ) {
+    return String(value);
+  }
+
+  if (numericValue < 0) {
+    return `${Math.abs(
+      numericValue
+    )} BCE`;
+  }
+
+  return `${numericValue} CE`;
+}
+
+
+function formatChronologyRange(
+  lowerDate: number | string | null,
+  upperDate: number | string | null
+): string {
+
+  const lowerUnknown =
+    isUnknownChronologyDate(
+      lowerDate
+    );
+
+  const upperUnknown =
+    isUnknownChronologyDate(
+      upperDate
+    );
+
+  if (
+    lowerUnknown &&
+    upperUnknown
+  ) {
+    return "Not available";
+  }
+
+  if (
+    !lowerUnknown &&
+    upperUnknown
+  ) {
+    return (
+      `From ${formatChronologyDate(
+        lowerDate
+      )}; end date unknown`
+    );
+  }
+
+  if (
+    lowerUnknown &&
+    !upperUnknown
+  ) {
+    return (
+      `Start date unknown; through ${formatChronologyDate(
+        upperDate
+      )}`
+    );
+  }
+
+  return (
+    `${formatChronologyDate(
+      lowerDate
+    )} → ${formatChronologyDate(
+      upperDate
+    )}`
+  );
+}
+
+type RoutingMethod =
+  | "distance"
+  | "time";
+
 type RouteResponse = {
   origin: Place;
   destination: Place;
@@ -205,6 +457,15 @@ type RouteResponse = {
 
   segments:
   RouteSegment[];
+
+  routing_method:
+  RoutingMethod;
+
+  estimated_travel_time_days:
+    number;
+
+  travel_time_by_mode_days:
+    Record<string, number>;
 };
 
 
@@ -317,6 +578,16 @@ function App() {
   ] = useState(true);
 
   const [
+    romanEmpireVisible,
+    setRomanEmpireVisible,
+  ] = useState(false);
+
+  const [
+    chronologyEvidenceVisible,
+    setChronologyEvidenceVisible,
+  ] = useState(false);
+
+  const [
     selectedSegment,
     setSelectedSegment,
   ] = useState<SelectedSegment | null>(
@@ -342,6 +613,29 @@ const [
   null
 );
 
+const [
+  mapReady,
+  setMapReady,
+] = useState(false);
+
+const [
+  selectedHistoricalPeriodId,
+  setSelectedHistoricalPeriodId,
+] = useState<string>("");
+
+const [
+  routingMethod,
+  setRoutingMethod,
+] = useState<RoutingMethod>(
+  "distance"
+);
+
+const selectedHistoricalPeriod =
+  HISTORICAL_PERIODS.find(
+    (period) =>
+      period.id ===
+      selectedHistoricalPeriodId
+  ) ?? null;
 
   // -------------------------------------------------------
   // Map initialization
@@ -364,7 +658,7 @@ const [
           mapContainer.current,
 
         style:
-          "https://demotiles.maplibre.org/style.json",
+          "/basemap/physical-style.json",
 
         center: [
           16.0,
@@ -384,6 +678,10 @@ const [
     map.on(
       "load",
       async () => {
+        setMapReady(
+          true
+        );
+
         setNetworkLoading(
           true
         );
@@ -406,16 +704,119 @@ const [
 
           const networkData =
             await response.json();
-          
+
+          const chronologyNetworkData = {
+            ...networkData,
+
+            features:
+              (
+                networkData.features ??
+                []
+              ).map(
+                (feature: any) => {
+
+                  const properties =
+                    feature.properties ??
+                    {};
+
+
+                  const matchingPeriods =
+                    matchingHistoricalPeriods(
+                      properties
+                        .construction_period
+                    );
+                    const parsedConstructionPeriod =
+                      parseConstructionPeriod(
+                        properties.construction_period
+                      );
+
+
+                    const firstHistoricalPeriod =
+                      HISTORICAL_PERIODS[0];
+
+
+                    const beforeFirstHistoricalPeriod =
+                      parsedConstructionPeriod !== null &&
+                      parsedConstructionPeriod.endYear <
+                        firstHistoricalPeriod.startYear;
+
+
+                    const hasConstructionAttribution =
+                      typeof properties
+                        .construction_period ===
+                        "string" &&
+                      properties
+                        .construction_period
+                        .trim()
+                        .length > 0;
+
+
+                    const unparsedConstructionPeriod =
+                      hasConstructionAttribution &&
+                      parsedConstructionPeriod === null;
+
+                  const matchingPeriodIds =
+                    new Set(
+                      matchingPeriods.map(
+                        (period) =>
+                          period.id
+                      )
+                    );
+
+
+                  const historicalPeriodProperties =
+                    Object.fromEntries(
+
+                      HISTORICAL_PERIODS.map(
+                        (period) => [
+
+                          `historical_period_${period.id}`,
+
+                          matchingPeriodIds.has(
+                            period.id
+                          ),
+
+                        ]
+                      )
+
+                    );
+
+
+                  return {
+                    ...feature,
+
+                    properties: {
+                      ...properties,
+
+                      chronology_evidence:
+                        chronologyEvidenceLevel(
+                          properties.lower_date,
+                          properties.upper_date,
+                          properties
+                            .construction_period
+                        ),
+
+                      ...historicalPeriodProperties,
+                      historical_period_before_first:
+                        beforeFirstHistoricalPeriod,
+
+                      historical_period_unparsed:
+                        unparsedConstructionPeriod,
+                    },
+                  };
+                }
+              ),
+          };
+
           setNetworkFeatureCount(
-            networkData.feature_count ??
-            networkData.features?.length ??
+            chronologyNetworkData.feature_count ??
+            chronologyNetworkData.features?.length ??
             0
           );
 
           console.log(
             "Transportation network loaded:",
-            networkData.feature_count,
+            chronologyNetworkData.feature_count,
             "features"
           );
 
@@ -428,7 +829,7 @@ const [
               NETWORK_SOURCE_ID,
               {
                 type: "geojson",
-                data: networkData,
+                data: chronologyNetworkData,
               }
             );
           }
@@ -511,6 +912,162 @@ const [
               map.addLayer(
                 networkLayer
               );
+            }
+          }
+          if (
+            !map.getLayer(
+              HISTORICAL_PERIOD_LAYER_ID
+            )
+          ) {
+
+          if (
+            !map.getLayer(
+              HISTORICAL_PRIOR_LAYER_ID
+            )
+          ) {
+
+            const historicalPriorLayer:
+              LineLayerSpecification = {
+
+              id:
+                HISTORICAL_PRIOR_LAYER_ID,
+
+              type:
+                "line" as const,
+
+              source:
+                NETWORK_SOURCE_ID,
+
+              layout: {
+                visibility:
+                  "none",
+
+                "line-join":
+                  "round" as const,
+
+                "line-cap":
+                  "round" as const,
+              },
+
+              paint: {
+
+                "line-color":
+                  "#9a6b32",
+
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+
+                  4,
+                  1.8,
+
+                  7,
+                  3,
+
+                  10,
+                  4.5,
+                ],
+
+                "line-opacity":
+                  0.75,
+              },
+            };
+
+
+            if (
+              map.getLayer(
+                ROUTE_LAYER_ID
+              )
+            ) {
+
+              map.addLayer(
+                historicalPriorLayer,
+                ROUTE_LAYER_ID
+              );
+
+            }
+            else {
+
+              map.addLayer(
+                historicalPriorLayer
+              );
+
+            }
+          }
+
+            const historicalPeriodLayer:
+              LineLayerSpecification = {
+
+              id:
+                HISTORICAL_PERIOD_LAYER_ID,
+
+              type:
+                "line" as const,
+
+              source:
+                NETWORK_SOURCE_ID,
+
+              layout: {
+                visibility:
+                  "none",
+
+                "line-join":
+                  "round" as const,
+
+                "line-cap":
+                  "round" as const,
+              },
+
+              paint: {
+
+                "line-color":
+                  "#e6a817",
+
+                "line-width": [
+                  "interpolate",
+                  ["linear"],
+                  ["zoom"],
+
+                  4,
+                  2.5,
+
+                  7,
+                  4,
+
+                  10,
+                  6,
+                ],
+
+                "line-opacity":
+                  0.95,
+              },
+            };
+
+
+            /*
+            * Historical-period evidence should sit
+            * above the background transportation
+            * network but below a calculated route.
+            */
+            if (
+              map.getLayer(
+                ROUTE_LAYER_ID
+              )
+            ) {
+
+              map.addLayer(
+                historicalPeriodLayer,
+                ROUTE_LAYER_ID
+              );
+
+            }
+            else {
+
+              map.addLayer(
+                historicalPeriodLayer
+              );
+
             }
           }
           const inspectSegment = (
@@ -839,6 +1396,10 @@ const [
       destinationMarkerRef.current
         ?.remove();
 
+      setMapReady(
+        false
+      );
+
       map.remove();
 
       mapRef.current =
@@ -848,6 +1409,214 @@ const [
 
   }, []);
 
+  useEffect(() => {
+
+    const map = mapRef.current;
+
+    if (!map || !mapReady) {
+      return;
+    }
+
+    const visibility =
+      romanEmpireVisible
+        ? "visible"
+        : "none";
+
+    const layers = [
+      "roman-empire-fill",
+      "roman-empire-border",
+    ];
+
+    for (const layerId of layers) {
+
+      if (map.getLayer(layerId)) {
+
+        map.setLayoutProperty(
+          layerId,
+          "visibility",
+          visibility
+        );
+
+      }
+
+    }
+
+  }, [
+    romanEmpireVisible,
+    mapReady,
+  ]);
+
+  // -------------------------------------------------------
+  // Historical period evidence highlighting
+  // -------------------------------------------------------
+
+  useEffect(() => {
+
+    const map =
+      mapRef.current;
+
+
+    if (
+      !map ||
+      !mapReady ||
+      !map.getLayer(
+        HISTORICAL_PERIOD_LAYER_ID
+      ) ||
+      !map.getLayer(
+        HISTORICAL_PRIOR_LAYER_ID
+      )
+    ) {
+      return;
+    }
+
+
+    if (
+      !selectedHistoricalPeriodId
+    ) {
+
+      map.setLayoutProperty(
+        HISTORICAL_PERIOD_LAYER_ID,
+        "visibility",
+        "none"
+      );
+
+      map.setLayoutProperty(
+        HISTORICAL_PRIOR_LAYER_ID,
+        "visibility",
+        "none"
+      );
+
+      return;
+    }
+
+
+    const selectedIndex =
+      HISTORICAL_PERIODS.findIndex(
+        (period) =>
+          period.id ===
+          selectedHistoricalPeriodId
+      );
+
+
+    if (
+      selectedIndex < 0
+    ) {
+      return;
+    }
+
+
+    const selectedPeriod =
+      HISTORICAL_PERIODS[
+        selectedIndex
+      ];
+
+
+    /*
+    * Gold:
+    * construction/formalization evidence
+    * associated with the selected period.
+    */
+    const currentPeriodFilter:
+      FilterSpecification = [
+
+      "==",
+
+      [
+        "get",
+        `historical_period_${selectedPeriod.id}`,
+      ],
+
+      true,
+
+    ];
+
+
+    map.setFilter(
+      HISTORICAL_PERIOD_LAYER_ID,
+      currentPeriodFilter
+    );
+
+
+    /*
+    * Bronze:
+    * evidence accumulated before the
+    * selected period.
+    *
+    * This also includes parseable evidence
+    * entirely before Via Roma's first
+    * displayed period (264 BCE).
+    */
+    const previousPeriods =
+      HISTORICAL_PERIODS.slice(
+        0,
+        selectedIndex
+      );
+
+
+    const priorExpressions:
+      ExpressionSpecification[] = [
+
+      [
+        "==",
+        [
+          "get",
+          "historical_period_before_first",
+        ],
+        true,
+      ],
+
+      ...previousPeriods.map(
+        (period) => [
+
+          "==",
+
+          [
+            "get",
+            `historical_period_${period.id}`,
+          ],
+
+          true,
+
+        ] as ExpressionSpecification
+      ),
+
+    ];
+
+
+    const priorPeriodFilter:
+      FilterSpecification = [
+
+      "any",
+
+      ...priorExpressions,
+
+    ];
+
+
+    map.setFilter(
+      HISTORICAL_PRIOR_LAYER_ID,
+      priorPeriodFilter
+    );
+
+
+    map.setLayoutProperty(
+      HISTORICAL_PRIOR_LAYER_ID,
+      "visibility",
+      "visible"
+    );
+
+
+    map.setLayoutProperty(
+      HISTORICAL_PERIOD_LAYER_ID,
+      "visibility",
+      "visible"
+    );
+
+  }, [
+    selectedHistoricalPeriodId,
+    mapReady,
+    networkLoading,
+  ]);
 
   // -------------------------------------------------------
   // Backend health check
@@ -946,6 +1715,204 @@ const [
     loadSuggestedPlaces();
 
   }, []);
+
+
+  // -------------------------------------------------------
+  // Suggested places map layer
+  // -------------------------------------------------------
+
+  useEffect(() => {
+
+    const map =
+      mapRef.current;
+
+
+    if (
+      !map ||
+      !mapReady
+    ) {
+
+      return;
+
+    }
+
+
+    const placeData = {
+      type:
+        "FeatureCollection" as const,
+
+      features:
+        suggestedPlaces.map(
+          (place) => ({
+            type:
+              "Feature" as const,
+
+            properties: {
+              name:
+                place.name,
+
+              pleiades_id:
+                place.pleiades_id,
+            },
+
+            geometry: {
+              type:
+                "Point" as const,
+
+              coordinates: [
+                place.longitude,
+                place.latitude,
+              ],
+            },
+          })
+        ),
+    };
+
+
+    const existingSource =
+      map.getSource(
+        SUGGESTED_PLACES_SOURCE_ID
+      );
+
+
+    if (existingSource) {
+
+      (
+        existingSource as
+          maplibregl.GeoJSONSource
+      ).setData(
+        placeData
+      );
+
+      return;
+
+    }
+
+
+    map.addSource(
+      SUGGESTED_PLACES_SOURCE_ID,
+      {
+        type:
+          "geojson",
+
+        data:
+          placeData,
+      }
+    );
+
+
+    map.addLayer({
+      id:
+        SUGGESTED_PLACES_CIRCLE_LAYER_ID,
+
+      type:
+        "circle",
+
+      source:
+        SUGGESTED_PLACES_SOURCE_ID,
+
+      paint: {
+
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+
+          3,
+          5,
+
+          6,
+          8,
+
+          9,
+          11,
+        ],
+
+        "circle-color":
+          "#000000",
+
+        "circle-stroke-color":
+          "#f5e6c8",
+
+        "circle-stroke-width":
+          2,
+
+        "circle-opacity":
+          0.95,
+      },
+    });
+
+
+    map.addLayer({
+      id:
+        SUGGESTED_PLACES_LABEL_LAYER_ID,
+
+      type:
+        "symbol",
+
+      source:
+        SUGGESTED_PLACES_SOURCE_ID,
+
+      layout: {
+
+        "text-field": [
+          "get",
+          "name",
+        ],
+
+          "text-font": [
+          "Arial",
+          "sans-serif",
+        ],
+
+        "text-size": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+
+          3,
+          12,
+
+          6,
+          14,
+
+          9,
+          17,
+        ],
+
+        "text-offset": [
+          0,
+          1.15,
+        ],
+
+        "text-anchor":
+          "top",
+
+        "text-allow-overlap":
+          false,
+
+        "text-padding":
+          3,
+      },
+
+      paint: {
+
+        "text-color":
+          "#2b2118",
+
+        "text-halo-color":
+          "#f5e6c8",
+
+        "text-halo-width":
+          1.5,
+      },
+    });
+
+  }, [
+    suggestedPlaces,
+    mapReady,
+  ]);
+
 
   // -------------------------------------------------------
   // Search helper
@@ -1272,6 +2239,158 @@ const [
 
   }
 
+  // -------------------------------------------------------
+  // Selected place markers
+  // -------------------------------------------------------
+
+  useEffect(() => {
+
+    const map =
+      mapRef.current;
+
+
+    if (
+      !map ||
+      !mapReady
+    ) {
+
+      return;
+
+    }
+
+
+    originMarkerRef.current
+      ?.remove();
+
+    originMarkerRef.current =
+      null;
+
+
+    if (!selectedOrigin) {
+
+      return;
+
+    }
+
+
+    const element =
+      document.createElement(
+        "div"
+      );
+
+    element.style.width =
+      "18px";
+
+    element.style.height =
+      "18px";
+
+    element.style.borderRadius =
+      "50%";
+
+    element.style.background =
+      "#1d7a36";
+
+    element.style.border =
+      "3px solid #ffffff";
+
+    element.style.boxShadow =
+      "0 1px 5px rgba(0, 0, 0, 0.45)";
+
+
+    originMarkerRef.current =
+      new Marker({
+        element,
+        anchor:
+          "center",
+      })
+
+        .setLngLat([
+          selectedOrigin.longitude,
+          selectedOrigin.latitude,
+        ])
+
+        .addTo(map);
+
+  }, [
+    selectedOrigin,
+    mapReady,
+  ]);
+
+
+  useEffect(() => {
+
+    const map =
+      mapRef.current;
+
+
+    if (
+      !map ||
+      !mapReady
+    ) {
+
+      return;
+
+    }
+
+
+    destinationMarkerRef.current
+      ?.remove();
+
+    destinationMarkerRef.current =
+      null;
+
+
+    if (!selectedDestination) {
+
+      return;
+
+    }
+
+
+    const element =
+      document.createElement(
+        "div"
+      );
+
+    element.style.width =
+      "18px";
+
+    element.style.height =
+      "18px";
+
+    element.style.borderRadius =
+      "50%";
+
+    element.style.background =
+      "#b32323";
+
+    element.style.border =
+      "3px solid #ffffff";
+
+    element.style.boxShadow =
+      "0 1px 5px rgba(0, 0, 0, 0.45)";
+
+
+    destinationMarkerRef.current =
+      new Marker({
+        element,
+        anchor:
+          "center",
+      })
+
+        .setLngLat([
+          selectedDestination.longitude,
+          selectedDestination.latitude,
+        ])
+
+        .addTo(map);
+
+  }, [
+    selectedDestination,
+    mapReady,
+  ]);
+
+
   function kmToMiles(
     kilometers: number
   ) {
@@ -1289,20 +2408,6 @@ const [
     setRouteError(null);
 
     setSelectedSegment(null);
-
-
-    originMarkerRef.current
-      ?.remove();
-
-    destinationMarkerRef.current
-      ?.remove();
-
-
-    originMarkerRef.current =
-      null;
-
-    destinationMarkerRef.current =
-      null;
 
 
     const map =
@@ -1472,13 +2577,14 @@ const [
     );
 
 
-    map.addLayer({
+    const routeLayer:
+      LineLayerSpecification = {
 
       id:
         ROUTE_LAYER_ID,
 
       type:
-        "line",
+        "line" as const,
 
       source:
         ROUTE_SOURCE_ID,
@@ -1486,17 +2592,36 @@ const [
       layout: {
 
         "line-join":
-          "round",
+          "round" as const,
 
         "line-cap":
-          "round",
+          "round" as const,
 
       },
 
       paint: {
 
-        "line-color":
+        "line-color": [
+          "match",
+          [
+            "get",
+            "transport_mode",
+          ],
+
+          "road",
           "#b32323",
+
+          "sea",
+          "#3978a8",
+
+          "river",
+          "#4f8069",
+
+          "transfer",
+          "#f4c542",
+
+          "#b32323",
+        ],
 
         "line-width":
           5,
@@ -1506,48 +2631,28 @@ const [
 
       },
 
-    });
+    };
 
 
-    originMarkerRef.current
-      ?.remove();
+    if (
+      map.getLayer(
+        SUGGESTED_PLACES_CIRCLE_LAYER_ID
+      )
+    ) {
 
-    destinationMarkerRef.current
-      ?.remove();
+      map.addLayer(
+        routeLayer,
+        SUGGESTED_PLACES_CIRCLE_LAYER_ID
+      );
 
+    }
+    else {
 
-    originMarkerRef.current =
-      new Marker({
-        color:
-          "#1d7a36",
-      })
+      map.addLayer(
+        routeLayer
+      );
 
-        .setLngLat([
-          routeData.origin.longitude,
-          routeData.origin.latitude,
-        ])
-
-        .addTo(map);
-
-
-    destinationMarkerRef.current =
-      new Marker({
-        color:
-          "#b32323",
-      })
-
-        .setLngLat([
-          routeData
-            .destination
-            .longitude,
-
-          routeData
-            .destination
-            .latitude,
-        ])
-
-        .addTo(map);
-
+    }
 
     const coordinates =
       routeData
@@ -1641,7 +2746,7 @@ const [
             .pleiades_id
           }&destination=${selectedDestination
             .pleiades_id
-          }`
+          }&method=${routingMethod}`
 
         );
 
@@ -1753,6 +2858,66 @@ const [
   }
 
 
+  function toggleChronologyEvidence() {
+    const nextVisible =
+      !chronologyEvidenceVisible;
+
+    setChronologyEvidenceVisible(
+      nextVisible
+    );
+
+    const map =
+      mapRef.current;
+
+    if (
+      !map ||
+      !map.getLayer(
+        NETWORK_LAYER_ID
+      )
+    ) {
+      return;
+    }
+
+    map.setPaintProperty(
+      NETWORK_LAYER_ID,
+      "line-color",
+      nextVisible
+        ? [
+            "match",
+            ["get", "chronology_evidence"],
+            "explicit_range", CHRONOLOGY_EVIDENCE.explicit_range.color,
+            "partial_date", CHRONOLOGY_EVIDENCE.partial_date.color,
+            "construction_attribution_only",
+            CHRONOLOGY_EVIDENCE.construction_attribution_only.color,
+            CHRONOLOGY_EVIDENCE.none.color,
+        ]
+        : [
+          "match",
+          [
+            "get",
+            "transport_mode",
+          ],
+
+          "sea",
+          "#3978a8",
+
+          "river",
+          "#4f8069",
+
+          "#866536",
+        ]
+    );
+
+    map.setPaintProperty(
+      NETWORK_LAYER_ID,
+      "line-opacity",
+      nextVisible
+        ? 1
+        : 0.75
+    );
+  }
+
+
   return (
 
     <div className="app">
@@ -1797,6 +2962,71 @@ const [
 
           </label>
 
+          <label className="network-toggle">
+            <input
+              type="checkbox"
+              checked={romanEmpireVisible}
+              onChange={(event) =>
+                setRomanEmpireVisible(
+                  event.target.checked
+                )
+              }
+            />
+
+            <span>
+              Show Roman Empire (200 CE)
+            </span>
+
+          </label>
+
+          {romanEmpireVisible && (
+            <p className="basemap-note">
+              Reconstructed imperial extent in
+              200 CE. Independent of the selected
+              historical period and routing calculations.
+            </p>
+          )}
+
+          <label className="network-toggle">
+
+            <input
+              type="checkbox"
+              checked={
+                chronologyEvidenceVisible
+              }
+              disabled={
+                networkLoading ||
+                Boolean(networkError)
+              }
+              onChange={
+                toggleChronologyEvidence
+              }
+            />
+
+            <span>
+              Color network by chronology evidence
+            </span>
+
+          </label>
+
+          {chronologyEvidenceVisible && (
+            <div className="chronology-legend">
+              <strong>Chronology evidence</strong>
+              <ul>
+                {Object.entries(CHRONOLOGY_EVIDENCE).map(([key, { label, color }]) => (
+                  <li key={key}>
+                    <span
+                      className="chronology-swatch"
+                      style={{ color }}
+                      aria-hidden="true"
+                    />
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {
             networkLoading &&
             (
@@ -1827,6 +3057,185 @@ const [
             )
           }
 
+          <div
+            style={{
+              marginTop: "16px",
+              marginBottom: "16px",
+            }}
+          >
+
+            <label
+              htmlFor="historical-period"
+              style={{
+                display: "block",
+                fontWeight: 600,
+                marginBottom: "6px",
+              }}
+            >
+              Historical Context
+            </label>
+
+
+            <select
+              id="historical-period"
+
+              value={
+                selectedHistoricalPeriodId
+              }
+
+              onChange={
+                (event) =>
+                  setSelectedHistoricalPeriodId(
+                    event.target.value
+                  )
+              }
+
+              style={{
+                width: "100%",
+                padding: "8px",
+                borderRadius: "4px",
+              }}
+            >
+
+              <option value="">
+                No historical period selected
+              </option>
+
+
+              {
+                HISTORICAL_PERIODS.map(
+                  (period) => (
+
+                    <option
+                      key={
+                        period.id
+                      }
+
+                      value={
+                        period.id
+                      }
+                    >
+                      {
+                        period.shortName
+                      }
+                      {" — "}
+                      {
+                        period.displayRange
+                      }
+                    </option>
+
+                  )
+                )
+              }
+
+            </select>
+
+
+            {
+            selectedHistoricalPeriod &&
+            (
+              <div
+                style={{
+                  marginTop: "10px",
+                  padding: "10px",
+                  borderRadius: "6px",
+                  background:
+                    "rgba(255, 255, 255, 0.06)",
+                  fontSize: "0.85rem",
+                  lineHeight: 1.45,
+                }}
+              >
+
+                <div
+                  style={{
+                    marginBottom: "6px",
+                  }}
+                >
+
+                  <strong>
+                    {
+                      selectedHistoricalPeriod.name
+                    }
+                  </strong>
+
+                  {" — "}
+
+                  {
+                    selectedHistoricalPeriod
+                      .displayRange
+                  }
+
+                </div>
+
+
+                <div
+                  style={{
+                    marginBottom: "8px",
+                  }}
+                >
+
+                  {
+                    selectedHistoricalPeriod
+                      .description
+                  }
+
+                </div>
+
+
+                <div
+                  style={{
+                    fontSize: "0.8rem",
+                    opacity: 0.8,
+                  }}
+                >
+
+                <div
+                  style={{
+                    marginTop: "8px",
+                  }}
+                >
+                  <div>
+                    <strong>
+                      Gold:
+                    </strong>{" "}
+                    construction or formalization
+                    evidence associated with the
+                    selected period.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: "4px",
+                    }}
+                  >
+                    <strong>
+                      Bronze:
+                    </strong>{" "}
+                    construction evidence associated
+                    with earlier periods.
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: "8px",
+                      opacity: 0.8,
+                    }}
+                  >
+                    Highlighting represents cumulative
+                    historical evidence. It does not
+                    prove that every earlier route
+                    remained operational throughout the
+                    selected period.
+                  </div>
+                </div>
+
+                </div>
+
+              </div>
+            )
+          }
+
+          </div>
 
           <div className="search-field">
 
@@ -1970,52 +3379,6 @@ const [
               destinationResults.length > 0 &&
               (
                 <div className="search-results">
-                <input
-                  id="destination"
-                  type="text"
-
-                  value={
-                    destinationQuery
-                  }
-
-                  placeholder="Search or choose a Roman place..."
-
-                  autoComplete="off"
-
-                  onFocus={() =>
-                    setDestinationDropdownOpen(
-                      true
-                    )
-                  }
-
-                  onBlur={(event) => {
-
-                    const nextFocus =
-                      event.relatedTarget;
-
-                    if (
-                      !nextFocus ||
-                      !event.currentTarget
-                        .parentElement
-                        ?.contains(
-                          nextFocus as Node
-                        )
-                    ) {
-
-                      setDestinationDropdownOpen(
-                        false
-                      );
-
-                    }
-
-                  }}
-
-                  onChange={(event) =>
-                    handleDestinationChange(
-                      event.target.value
-                    )
-                  }
-                />
                   {
                     (
                       destinationQuery.trim().length === 0 ||
@@ -2086,6 +3449,54 @@ const [
 
           </div>
 
+          <div className="search-field">
+
+            <label htmlFor="routing-method">
+              Routing Method
+            </label>
+
+            <select
+              id="routing-method"
+
+              value={
+                routingMethod
+              }
+
+              disabled={
+                routeLoading
+              }
+
+              onChange={
+                (event) => {
+
+                  setRoutingMethod(
+                    event.target.value as RoutingMethod
+                  );
+
+                  clearRoute();
+
+                }
+              }
+
+              style={{
+                width: "100%",
+                padding: "10px",
+                borderRadius: "4px",
+              }}
+            >
+
+              <option value="distance">
+                Shortest Distance
+              </option>
+
+              <option value="time">
+                Fastest Estimated Travel
+              </option>
+
+            </select>
+
+          </div>
+
 
           {
             selectedOrigin &&
@@ -2132,37 +3543,24 @@ const [
                 </small>
 
 
-                <button
-
-                  className="route-button"
-
-                  type="button"
-
-                  disabled={
-                    routeLoading
-                  }
-
-                  onClick={
-                    calculateRoute
-                  }
-
-                >
-
-                  {
-                    routeLoading
-
-                      ? "Calculating..."
-
-                      : "Calculate Route"
-                  }
-
-                </button>
-
-
               </div>
             )
           }
 
+          <button
+            className="route-button"
+            type="button"
+            disabled={!selectedOrigin || !selectedDestination || routeLoading}
+            onClick={calculateRoute}
+          >
+            {routeLoading ? "Calculating..." : "Calculate Route"}
+          </button>
+
+          {(!selectedOrigin || !selectedDestination) && (
+            <p className="route-button-hint">
+              Select an origin and destination from the search results.
+            </p>
+          )}
 
           {
             routeError &&
@@ -2205,6 +3603,20 @@ const [
 
                 </p>
 
+                <p>
+
+                  <strong>
+                    Routing method:
+                  </strong>{" "}
+
+                  {
+                    route.routing_method === "time"
+                      ? "Fastest Estimated Travel"
+                      : "Shortest Distance"
+                  }
+
+                </p>
+
 
                 <p>
 
@@ -2238,6 +3650,22 @@ const [
                   {
                     route.node_count
                   }
+
+                </p>
+
+                <p>
+
+                  <strong>
+                    Estimated travel time:
+                  </strong>{" "}
+
+                  {
+                    route
+                      .estimated_travel_time_days
+                      .toFixed(2)
+                  }
+
+                  {" "}days
 
                 </p>
 
@@ -2292,6 +3720,56 @@ const [
                   )
                 }
 
+                <h4>
+  Estimated Travel Time by Mode
+</h4>
+
+                {
+                  Object.entries(
+                    route.travel_time_by_mode_days
+                  ).map(
+                    ([mode, duration]) => (
+
+                      <p key={mode}>
+
+                        <strong>
+                          {mode}:
+                        </strong>{" "}
+
+                        {
+                          duration.toFixed(2)
+                        }
+
+                        {" "}days
+
+                      </p>
+
+                    )
+                  )
+                }
+
+                <p className="chronology-note">
+                  <small>
+
+                    Travel times are simplified estimates
+                    based on 30 km/day by road,
+                    120 km/day by sea,
+                    and 40 km/day by river.
+
+                    {" "}
+
+                    Transfer connectors include a
+                    three-hour penalty per traversal.
+
+                    {" "}
+
+                    Estimates do not account for
+                    seasonal weather, terrain,
+                    river-current direction,
+                    or transportation availability.
+
+                  </small>
+                </p>
 
               </div>
             )
@@ -2444,21 +3922,70 @@ const [
                   )
                 }
 
+                {selectedSegment.construction_period && (
+                  <>
+                    <p>
+                      <strong>Construction attribution:</strong>{" "}
+                      {selectedSegment.construction_period}
+                    </p>
+                    {parseConstructionPeriod(selectedSegment.construction_period) === null && (
+                      <p className="chronology-note">
+                        <small>
+                          This construction attribution is preserved from the source but is not
+                          automatically assigned to a Via Roma historical period because its date
+                          is ambiguous or unavailable.
+                        </small>
+                      </p>
+                    )}
+                  </>
+                )}
 
                 {
-                  selectedSegment
-                    .construction_period &&
+                  selectedSegment.itinere_id !=
+                  null &&
                   (
-                    <p>
-                      <strong>
-                        Construction:
-                      </strong>{" "}
+                    <div className="chronology-details">
 
-                      {
-                        selectedSegment
-                          .construction_period
-                      }
-                    </p>
+                      <p>
+                        <strong>
+                          Source chronology:
+                        </strong>{" "}
+
+                        {
+                          formatChronologyRange(
+                            selectedSegment.lower_date,
+                            selectedSegment.upper_date
+                          )
+                        }
+                      </p>
+
+                      <p>
+                        <strong>
+                          Chronology evidence:
+                        </strong>{" "}
+
+                        {
+                          chronologyEvidenceLabel(
+                            selectedSegment.lower_date,
+                            selectedSegment.upper_date,
+                            selectedSegment
+                              .construction_period
+                          )
+                        }
+                      </p>
+
+                      <p className="chronology-note">
+                        <small>
+                          Itiner-e chronology is shown as
+                          source evidence and does not
+                          represent the complete operational
+                          lifespan of this route. Raw 0 and
+                          9999 date values are displayed as
+                          unknown rather than literal years.
+                        </small>
+                      </p>
+
+                    </div>
                   )
                 }
 
